@@ -40,7 +40,7 @@ create_instance() {
 destroy_instance() {
   local p=$1
   systemctl disable --now "tor@${p}.service" >/dev/null 2>&1 || true
-  rm -rf "${INST_BASE}/${p}" "/var/lib/tor-instances/${p}" "/run/tor-instances/${p}"
+  rm -rf "${INST_BASE:?}/${p}" "/var/lib/tor-instances/${p}" "/run/tor-instances/${p}"
   userdel "_tor-${p}" >/dev/null 2>&1 || true
   if getent group "_tor-${p}" >/dev/null 2>&1; then groupdel "_tor-${p}" >/dev/null 2>&1 || true; fi
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034
 # Smoke tests. No root, Tor or systemd needed: they check syntax, the CLI shell,
 # and the pure functions (rendering, config generation) with fake pool data.
 set -uo pipefail

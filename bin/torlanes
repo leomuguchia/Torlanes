@@ -3,6 +3,7 @@
 # Entrypoint: locates lib/, loads the modules in order, then runs main.
 set -euo pipefail
 
+# shellcheck disable=SC2034
 PROG=${0##*/}
 _self=$(readlink -f "${BASH_SOURCE[0]}")
 _here=${_self%/*}
