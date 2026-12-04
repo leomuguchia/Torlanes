@@ -21,20 +21,24 @@ A single Tor SOCKS port means every worker shares circuits and one bottleneck. W
 - root access (`sudo`) for `up`, `down` and `rotate`
 - Tor from the distro packages (the script installs `tor` and `curl` if they're missing)
 
+## Install
+
+```bash
+git clone https://github.com/leomuguchia/Torlanes.git
+cd Torlanes
+sudo ./install.sh            # or: sudo make install
+```
+
+This puts `torlanes` in `/usr/local/bin` and its modules in `/usr/local/lib/torlanes`. To remove it: `sudo ./install.sh uninstall`.
+
+You can also run it straight from the repo without installing: `sudo ./bin/torlanes up 20`.
+
 ## Quickstart
 
 ```bash
-chmod +x torlanes.sh
-sudo ./torlanes.sh up 20      # create and start 20 proxies
-sudo ./torlanes.sh status     # see what's healthy
-sudo ./torlanes.sh test       # check exit IPs
-```
-
-Optional: install it system-wide.
-
-```bash
-sudo install -m 755 torlanes.sh /usr/local/bin/torlanes
-sudo torlanes up 20
+sudo torlanes up 20      # create and start 20 proxies
+sudo torlanes status     # see what's healthy
+sudo torlanes test       # check exit IPs
 ```
 
 ## Commands
@@ -97,15 +101,37 @@ Set as environment variables (use `sudo -E` to keep them):
 | `BOOT_TIMEOUT` | `300` | Max seconds to wait for bootstrap |
 | `NO_COLOR` | unset | Set to 1 for plain output |
 
-Past 100 proxies, raise `CTRL_BASE` so control ports don't overlap SOCKS ports, e.g. `CTRL_BASE=9500 sudo -E ./torlanes.sh up 150`.
+Past 100 proxies, raise `CTRL_BASE` so control ports don't overlap SOCKS ports, e.g. `CTRL_BASE=9500 sudo -E torlanes up 150`.
 
 ## Limits
 
 Your RAM is the real limit: budget roughly 50-100 MB per instance (about 60-80 on an 8 GB machine). Tor rate-limits circuit rotation to about once per 10 seconds per instance, and `rotate` needs root because it reads each instance's auth cookie.
 
+## Project layout
+
+```
+torlanes/
+├── bin/torlanes      entrypoint: finds lib/, loads the modules, runs main
+├── lib/
+│   ├── config.sh     defaults and env overrides
+│   ├── ui.sh         colors, progress bars, message helpers
+│   ├── instance.sh   create/destroy one Tor instance, wait for bootstrap
+│   ├── pool.sh       up / down (scaling)
+│   ├── status.sh     heatmap, table, --watch, --short
+│   ├── rotate.sh     fresh circuits (NEWNYM)
+│   ├── probe.sh      exit-IP test
+│   ├── lb.sh         optional HAProxy load-balanced endpoint
+│   └── cli.sh        help text and command dispatch
+├── tests/smoke.sh    no-root tests (syntax, rendering, config generation)
+├── install.sh        install / uninstall (also behind `make install`)
+├── Makefile          check, lint, test, install
+├── CONTRIBUTING.md
+└── LICENSE
+```
+
 ## Contributing
 
-Issues and PRs are welcome. The script is a single bash file; run `bash -n torlanes.sh` (and `shellcheck` if you have it) before opening a PR.
+Issues and PRs are welcome. Run `make check` before opening a PR. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

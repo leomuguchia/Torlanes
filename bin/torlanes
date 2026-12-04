@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# torlanes - a scalable pool of isolated Tor SOCKS proxies for parallel workloads.
+# Entrypoint: locates lib/, loads the modules in order, then runs main.
+set -euo pipefail
+
+PROG=${0##*/}
+_self=$(readlink -f "${BASH_SOURCE[0]}")
+_here=${_self%/*}
+
+# lib/ sits next to bin/ in the repo, or in <prefix>/lib/torlanes once installed.
+TORLANES_LIB=${TORLANES_LIB:-}
+if [ -z "$TORLANES_LIB" ]; then
+  for _d in "$_here/../lib" "$_here/../lib/torlanes"; do
+    if [ -f "$_d/ui.sh" ]; then TORLANES_LIB=$(cd "$_d" && pwd); break; fi
+  done
+fi
+if [ ! -f "${TORLANES_LIB:-}/ui.sh" ]; then
+  echo "torlanes: can't find its lib/ directory (set TORLANES_LIB)" >&2
+  exit 1
+fi
+
+for _m in config ui instance pool status rotate probe lb cli; do
+  # shellcheck source=/dev/null
+  . "$TORLANES_LIB/$_m.sh"
+done
+
+# Running it executes main; sourcing it (as the tests do) only loads the functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
