@@ -6,6 +6,12 @@ MINOR for new features, PATCH for fixes.
 
 ## [Unreleased]
 
+### Deprecated
+- `lb` is now legacy and will be removed in 2.0. It still works, but prints a notice. Use `gateway`, which rotates per connection.
+
+### Changed
+- `lb on` refuses a port the gateway is already using, with a hint to pick another. (`gateway on` already did the same the other way round.)
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

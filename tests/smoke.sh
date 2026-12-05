@@ -95,6 +95,17 @@ GW_PORTS="$tmp/gateway.ports"
 ck "gateway ports: counts ready"   '[ "$(write_gw_ports)" = 2 ]'
 ck "gateway ports: file content"   '[ "$(tr "\n" " " < "$GW_PORTS")" = "9050 9051 " ]'
 
+# lb is legacy and cannot share a port with the gateway
+gateway_enabled() { return 0; }
+gw_get() { echo 9000; }
+ck "lb conflicts with gateway port" 'lb_port_conflict 9000'
+ck "lb ok on a different port"      '! lb_port_conflict 9001'
+gateway_enabled() { return 1; }
+ck "lb ok when gateway is off"      '! lb_port_conflict 9000'
+unset -f gateway_enabled gw_get
+ck "lb help says legacy"            '[[ "$("$ROOT/bin/torlanes" lb 2>&1 || true)" == *"Legacy: removed in 2.0"* ]]'
+ck "lb help mentions port clash"    '[[ "$("$ROOT/bin/torlanes" lb 2>&1 || true)" == *"cannot share a port"* ]]'
+
 # Versioning
 ck "ver_gt: newer minor"           'ver_gt 1.2.0 1.1.0'
 ck "ver_gt: not equal"             '! ver_gt 1.1.0 1.1.0'

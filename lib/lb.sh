@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154,SC2034
 # lb.sh - optional load-balanced SOCKS endpoint (HAProxy)
+# LEGACY: deprecated in favour of 'gateway' (gateway.sh); scheduled for removal in 2.0.
 # Sourced by bin/torlanes; not meant to be run directly.
 
 # One SOCKS5 address (default 127.0.0.1:9000) that spreads connections across the pool.
@@ -11,6 +12,15 @@ LB_CFG=/etc/haproxy/torlanes.cfg
 LB_UNIT=/etc/systemd/system/torlanes-lb.service
 
 lb_enabled() { [ -f "$LB_UNIT" ]; }
+
+lb_legacy_note() {
+  warn "'$PROG lb' is legacy and will be removed in 2.0. It balances connections but does not rotate. Use '$PROG gateway' instead."
+}
+
+# true when the rotating gateway already owns this port (lb and gateway cannot share one)
+lb_port_conflict() {
+  gateway_enabled && [ "$(gw_get port)" = "$1" ]
+}
 lb_get() { sed -n "s/^# torlanes-$1: //p" "$LB_CFG" 2>/dev/null | head -1; }
 
 ensure_haproxy() {
@@ -77,7 +87,11 @@ lb_on() {
   local port=${1:-$LB_PORT}
   [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || die "bad port: $port"
   case "$LB_ALGO" in leastconn|roundrobin|random) ;; *) die "LB_ALGO must be leastconn, roundrobin or random" ;; esac
-  banner "load-balanced endpoint"
+  banner "load-balanced endpoint (legacy)"
+  lb_legacy_note
+  if lb_port_conflict "$port"; then
+    die "the gateway is using port ${port}, and lb and gateway cannot share a port. Pick another: sudo $PROG lb on 9001"
+  fi
   if [ "$LB_BIND" != 127.0.0.1 ]; then
     warn "binding to ${LB_BIND}: anyone who can reach it can use your pool. Firewall it!"
   fi
@@ -123,8 +137,9 @@ lb_off() {
 }
 
 lb_status() {
-  banner "load-balanced endpoint"
-  lb_enabled || { info "off. Enable it with: sudo $PROG lb on"; return 0; }
+  banner "load-balanced endpoint (legacy)"
+  lb_enabled || { info "off. Enable it with: sudo $PROG lb on  (legacy: prefer '$PROG gateway')"; return 0; }
+  lb_legacy_note
   local st pool backs
   st=$(systemctl is-active torlanes-lb.service 2>/dev/null || true)
   pool=$(existing | wc -l); backs=$(lb_get backends)
@@ -146,7 +161,8 @@ cmd_lb() {
     sync)   need_root; lb_sync ;;
     status) lb_status ;;
     test)   shift; lb_test "${1:-10}" ;;
-    *) banner "load-balanced endpoint"
+    *) banner "load-balanced endpoint (legacy)"
+       printf '  %sLegacy: removed in 2.0. It does not rotate. Use "%s gateway" instead.\n  It cannot share a port with the gateway (both default to %s).%s\n\n' "$Y" "$PROG" "$LB_PORT" "$X"
        printf '  %ssudo %s lb on [port]%s   one SOCKS address for the whole pool (default %s)\n' "$B" "$PROG" "$X" "$LB_PORT"
        printf '  %ssudo %s lb off%s         remove it\n' "$B" "$PROG" "$X"
        printf '  %ssudo %s lb sync%s        refresh backends from the current pool\n' "$B" "$PROG" "$X"

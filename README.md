@@ -90,7 +90,9 @@ requests.get("https://api.ipify.org", proxies={"http": rotating, "https": rotati
 
 How it works: Tor builds a separate circuit for every distinct SOCKS username (`IsolateSOCKSAuth`). The gateway adds a random username when you send none, and passes yours through when you do. It does not track which IP it gave you, so, like paid gateways, a new IP is very likely but not guaranteed. Two requests can land on the same exit, more often with a small country filter. A new circuit also costs a second or two on first use.
 
-Prefer a fixed IP per worker? Proxy `i` listens on `127.0.0.1:9050+i`. The older `lb` command still gives one HAProxy-balanced endpoint, without rotation.
+Prefer a fixed IP per worker? Proxy `i` listens on `127.0.0.1:9050+i`.
+
+The older `lb` command (a plain HAProxy balancer with no rotation) is **legacy**: it still works but is removed in 2.0. It and the gateway both default to port 9000, so they cannot run at the same time on the same port. Turn one off, or give one another port (`sudo torlanes lb on 9001`).
 
 ## Exit country
 
@@ -119,7 +121,7 @@ Codes are two-letter ISO (`gb`, not `uk`). The filter sets `ExitNodes` and `Stri
 | `test` | Probe each proxy: distinct exit IPs, how many are in your country filter. |
 | `test rotate [port\|all]` | Exit IP before and after NEWNYM. |
 | `test unique [N] [port]` | N parallel requests: shared identity vs a unique username each. |
-| `lb on\|off\|sync\|status\|test` | Plain HAProxy load balancer, no rotation. |
+| `lb on\|off\|sync\|status\|test` | **Legacy** (removed in 2.0). Plain HAProxy load balancer, no rotation. Use `gateway`. |
 | `update [--check] [-y]` | Check for and install a newer release. |
 | `version` | Print the installed version. |
 
