@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
 # Smoke tests. No root, Tor or systemd needed: they check syntax, the CLI shell,
-# and the pure functions (rendering, config generation) with fake pool data.
+# and the pure functions (rendering, config generation, geo lookups) with fake data.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export NO_COLOR=1 LANG=C LC_ALL=C
@@ -48,5 +48,77 @@ ck "lb config: skips bootstrapping"  '! grep -q "t9053" "$LB_CFG"'
 ck "lb config: metadata parses"      '[ "$(lb_get port)" = 9000 ] && [ "$(lb_get backends)" = 2 ]'
 rm -f "$LB_CFG"
 
+# Geo: fake geoip (8.8.8.0/24 US, 1.0.0.0/24 AU, 3.0.0.0/24 DE)
+tmp=$(mktemp -d)
+GEOIP="$tmp/geoip"
+printf '%s\n' '# fake' '16777216,16777471,AU' '50331648,50331903,DE' '134744064,134744319,US' > "$GEOIP"
+STATE_DIR="$tmp/state"; INST_BASE="$tmp/inst"; TOR_DATA="$tmp/data"
+mkdir -p "$INST_BASE/9050" "$TOR_DATA/9050"
+
+ck "geo: us lookup"       '[ "$(echo 8.8.8.8 | geo_lookup)" = "8.8.8.8 us" ]'
+ck "geo: au lookup"       '[ "$(echo 1.0.0.5 | geo_lookup)" = "1.0.0.5 au" ]'
+ck "geo: unknown is ??"   '[ "$(echo 9.9.9.9 | geo_lookup)" = "9.9.9.9 ??" ]'
+ck "geo: summary counts"  '[ "$(printf "8.8.8.8\n8.8.8.9\n1.0.0.5\n" | geo_summary)" = "US x2  AU x1" ]'
+
+ck "country: normalizes"        '[ "$(parse_country "US, de")" = "us,de" ]'
+ck "country: off is empty"      '[ -z "$(parse_country off)" ]'
+ck "country: rejects bad code"  '! (parse_country u1)'
+ck "country: rejects unknown"   '! (parse_country zz)'
+ck "country: rejects uk"        '! (parse_country uk)'
+
+save_country "us,de"
+ck "country: saved"             '[ "$(get_country)" = "us,de" ]'
+write_torrc 9050
+ck "torrc: ExitNodes written"   'grep -qx "ExitNodes {us},{de}" "$INST_BASE/9050/torrc"'
+ck "torrc: StrictNodes on"      'grep -qx "StrictNodes 1" "$INST_BASE/9050/torrc"'
+ck "torrc: isolates SOCKS auth" 'grep -q "IsolateSOCKSAuth" "$INST_BASE/9050/torrc"'
+ck "torrc: unchanged rewrite"   '! write_torrc 9050'
+save_country ""
+ck "torrc: filter removed"      'write_torrc 9050 && ! grep -q "ExitNodes" "$INST_BASE/9050/torrc"'
+
+cat > "$TOR_DATA/9050/cached-microdesc-consensus" <<'EOT'
+r a AAAA 2026-01-01 00:00:00 8.8.8.8 9001 0
+s Exit Fast Running Valid
+r b BBBB 2026-01-01 00:00:00 8.8.8.9 9001 0
+s Exit BadExit Fast
+r c CCCC 2026-01-01 00:00:00 1.0.0.5 9001 0
+s Exit Fast Valid
+r d DDDD 2026-01-01 00:00:00 8.8.8.10 9001 0
+s Fast Guard
+EOT
+ck "exits: counts one country"  '[ "$(country_exits us)" = 1 ]'
+ck "exits: counts a list"       '[ "$(country_exits us,au)" = 2 ]'
+ck "exits: none in country"     '[ "$(country_exits de)" = 0 ]'
+
+# Gateway ports file: only ready instances (collect_status faked earlier: 9050 9051 ready)
+GW_PORTS="$tmp/gateway.ports"
+ck "gateway ports: counts ready"   '[ "$(write_gw_ports)" = 2 ]'
+ck "gateway ports: file content"   '[ "$(tr "\n" " " < "$GW_PORTS")" = "9050 9051 " ]'
+
+# Versioning
+ck "ver_gt: newer minor"           'ver_gt 1.2.0 1.1.0'
+ck "ver_gt: not equal"             '! ver_gt 1.1.0 1.1.0'
+ck "ver_gt: older"                 '! ver_gt 1.0.9 1.1.0'
+ck "ver_gt: double digits"         'ver_gt 1.10.0 1.9.0'
+ck "ver_gt: legacy 1.0 vs 1.1.0"   'ver_gt 1.1.0 1.0'
+ck "tag_from_json: strips v"       '[ "$(printf "{\n  \"tag_name\": \"v1.4.2\",\n  \"name\": \"x\"\n}" | tag_from_json)" = 1.4.2 ]'
+ck "VERSION is semver"             '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+ck "CHANGELOG has this version"    'grep -q "^## \[$VERSION\]" "$ROOT/CHANGELOG.md"'
+
+# Unique-identity test with a stubbed curl: unique usernames get distinct IPs, no username shares one
+curl() {
+  local px="" a
+  while [ $# -gt 0 ]; do if [ "$1" = -x ]; then px=$2; shift; fi; shift; done
+  if [[ "$px" == *"@"* ]]; then echo "8.8.8.$(( (RANDOM % 200) + 1 ))"; else echo 8.8.8.250; fi
+}
+existing() { echo 9050; }
+lb_enabled() { return 1; }
+res=$(test_unique 8 2>&1)
+ck "unique: shared identity runs"  'grep -q "Same identity" <<<"$res"'
+ck "unique: reports both modes"    'grep -q "Unique SOCKS username" <<<"$res"'
+ck "unique: shared gives 1 IP"     '[ "$(awk "/Same identity/{f=1} f&&/Distinct IPs/{print \$NF; exit}" <<<"$res")" = "1/8" ]'
+unset -f curl existing lb_enabled
+
+rm -rf "$tmp"
 printf '\n  %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

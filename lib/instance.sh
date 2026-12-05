@@ -3,6 +3,8 @@
 # instance.sh - create/destroy a single Tor instance and wait for bootstrap
 # Sourced by bin/torlanes; not meant to be run directly.
 
+RELOADED=()   # running instances whose torrc changed and were reloaded
+
 need_root() { [ "$(id -u)" -eq 0 ] || die "run with sudo"; }
 ctrl_port() { echo $(( CTRL_BASE + $1 - START_PORT )); }
 
@@ -18,29 +20,53 @@ ensure_tor() {
   fi
   command -v tor-instance-create >/dev/null 2>&1 \
     || die "tor-instance-create missing (install the Debian/Ubuntu 'tor' package)"
+  if [ ! -r "$GEOIP" ]; then
+    info "installing tor-geoipdb"
+    apt-get install -y -qq tor-geoipdb >/dev/null 2>&1 || true
+  fi
 }
 
+# Returns 0 when the file changed, 1 when it was already up to date
 write_torrc() {
-  local p=$1
-  cat > "${INST_BASE}/${p}/torrc" <<EOF
+  local p=$1 f new
+  f="${INST_BASE}/${p}/torrc"
+  new=$(cat <<EOT
 SocksPort 127.0.0.1:${p} IsolateSOCKSAuth
 ControlPort 127.0.0.1:$(ctrl_port "$p")
 CookieAuthentication 1
 CookieAuthFileGroupReadable 1
 NumEntryGuards 3
-EOF
+$(exit_nodes_torrc)
+EOT
+)
+  if [ -f "$f" ] && [ "$(cat "$f")" = "$new" ]; then return 1; fi
+  printf '%s\n' "$new" > "$f"
 }
 
 create_instance() {
   local p=$1
   [ -d "${INST_BASE}/${p}" ] || tor-instance-create "$p" >/dev/null
-  write_torrc "$p"
+  if write_torrc "$p" && systemctl is-active --quiet "tor@${p}.service"; then
+    systemctl reload "tor@${p}.service" >/dev/null 2>&1 \
+      || systemctl restart "tor@${p}.service" >/dev/null 2>&1 || true
+    RELOADED+=( "$p" )
+  fi
+  return 0
+}
+
+# After a reload, drop old circuits so the new exit filter applies right away
+renew_reloaded() {
+  [ "${#RELOADED[@]}" -gt 0 ] || return 0
+  local p
+  sleep 2
+  for p in "${RELOADED[@]}"; do rotate_one "$p" || true; done
+  RELOADED=()
 }
 
 destroy_instance() {
   local p=$1
   systemctl disable --now "tor@${p}.service" >/dev/null 2>&1 || true
-  rm -rf "${INST_BASE:?}/${p}" "/var/lib/tor-instances/${p}" "/run/tor-instances/${p}"
+  rm -rf "${INST_BASE:?}/${p}" "${TOR_DATA:?}/${p}" "/run/tor-instances/${p}"
   userdel "_tor-${p}" >/dev/null 2>&1 || true
   if getent group "_tor-${p}" >/dev/null 2>&1; then groupdel "_tor-${p}" >/dev/null 2>&1 || true; fi
 }

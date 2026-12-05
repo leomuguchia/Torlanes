@@ -11,8 +11,12 @@ case "${1:-install}" in
   install)
     install -d "$DESTDIR$PREFIX/bin" "$DESTDIR$PREFIX/lib/torlanes"
     install -m 755 "$here/bin/torlanes" "$DESTDIR$PREFIX/bin/torlanes"
-    install -m 644 "$here"/lib/*.sh "$DESTDIR$PREFIX/lib/torlanes/"
+    install -m 644 "$here"/lib/*.sh "$here"/lib/*.py "$DESTDIR$PREFIX/lib/torlanes/"
     echo "installed to $PREFIX - try: sudo torlanes up 10"
+    # refresh a running gateway so it picks up the new script
+    if [ -z "$DESTDIR" ] && [ -f /etc/systemd/system/torlanes-gateway.service ]; then
+      "$PREFIX/bin/torlanes" gateway sync || true
+    fi
     ;;
   uninstall)
     rm -f "$DESTDIR$PREFIX/bin/torlanes"

@@ -5,29 +5,37 @@
 
 usage() {
   banner "scalable isolated Tor SOCKS proxies for parallel workloads"
-  cat <<EOF
-  ${B}sudo $PROG up <N>${X}             create/start N instances (scales up or down)
+  cat <<EOT
+  ${B}sudo $PROG up <N> [-c CC]${X}     create/start N instances (scales up or down), optional exit country
   ${B}sudo $PROG down${X}               remove every instance
+  ${B}sudo $PROG country [CC|off]${X}   show or change the exit country (e.g. us or de,gb)
   ${B}sudo $PROG status [-v|-w|-s]${X}  health heatmap (-v table, -w live, -s one-line)
   ${B}sudo $PROG rotate [port|all]${X}  request new circuits
-  ${B}sudo $PROG test${X}               check exit IPs
-  ${B}sudo $PROG lb on|off|sync|status|test${X}  one load-balanced endpoint (127.0.0.1:${LB_PORT})
+  ${B}sudo $PROG test${X}               check exit IPs and countries
+  ${B}sudo $PROG test rotate [port]${X} exit IP before and after NEWNYM
+  ${B}$PROG test unique [N] [port]${X}  N parallel requests: shared identity vs unique username
+  ${B}sudo $PROG gateway on|off|sync|status|test${X}  one rotating endpoint (127.0.0.1:${GW_PORT})
+  ${B}sudo $PROG lb on|off|sync|status|test${X}  plain load-balanced endpoint (HAProxy, no rotation)
+  ${B}$PROG update [--check] [-y]${X}   check for and install a newer release
 
-  ${D}Worker i uses SOCKS port ${START_PORT}+i.
-  Env: START_PORT CTRL_BASE BATCH BATCH_SLEEP BOOT_TIMEOUT LB_PORT LB_ALGO NO_COLOR${X}
+  ${D}Worker i uses SOCKS port ${START_PORT}+i. Through the gateway: no username rotates, a username sticks.
+  Env: START_PORT CTRL_BASE BATCH BATCH_SLEEP BOOT_TIMEOUT TEST_PAR ROTATE_WAIT LB_PORT LB_ALGO NO_COLOR${X}
 
-EOF
+EOT
 }
 
 main() {
   ui_init
   case "${1:-}" in
-    up|scale)          shift; cmd_up "${1:-}" ;;
+    up|scale)          shift; cmd_up "$@" ;;
     down)              cmd_down ;;
+    country)           shift; cmd_country "${1:-}" ;;
     status)            shift; cmd_status "$@" ;;
     rotate)            shift; cmd_rotate "${1:-all}" ;;
-    test)              cmd_test ;;
+    test)              shift; cmd_test "$@" ;;
+    gateway)           shift; cmd_gateway "$@" ;;
     lb)                shift; cmd_lb "$@" ;;
+    update)            shift; cmd_update "$@" ;;
     -V|--version|version) echo "torlanes ${VERSION}" ;;
     -h|--help|help)    usage ;;
     *)                 usage; exit 1 ;;

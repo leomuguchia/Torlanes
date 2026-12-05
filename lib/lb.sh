@@ -136,24 +136,7 @@ lb_status() {
 
 lb_test() {
   lb_enabled || die "load balancer is off (run: sudo $PROG lb on)"
-  local n=${1:-10} ep out i ok_n distinct
-  [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] || die "usage: $PROG lb test [requests]"
-  ep="$(lb_get bind):$(lb_get port)"; out=$(mktemp)
-  banner "sending ${n} requests through ${ep}"
-  for i in $(seq 1 "$n"); do
-    while [ "$(jobs -rp | wc -l)" -ge "$TEST_PAR" ]; do
-      wait -n || true; progress "Requests" "$(wc -l < "$out")" "$n"
-    done
-    ( ip=$(curl -s --max-time 30 --socks5-hostname "$ep" https://api.ipify.org || true)
-      [[ "$ip" =~ ^[0-9a-fA-F.:]+$ ]] || ip=ERR
-      echo "$ip" >> "$out" ) &
-  done
-  while [ "$(jobs -rp | wc -l)" -gt 0 ]; do wait -n || true; progress "Requests" "$(wc -l < "$out")" "$n"; done
-  progress_end "Finished ${n} request(s)"
-  ok_n=$(grep -vc '^ERR$' "$out" || true); distinct=$(grep -v '^ERR$' "$out" | sort -u | wc -l)
-  printf '\n  %-16s %s %s/%s\n' "Succeeded" "$(bar "$ok_n" "$n" 30)" "$ok_n" "$n"
-  printf '  %-16s %s %s\n\n' "Distinct exits" "$(bar "$distinct" "$n" 30)" "$distinct"
-  rm -f "$out"
+  test_unique "${1:-10}" "$(lb_get bind):$(lb_get port)"
 }
 
 cmd_lb() {
@@ -168,7 +151,7 @@ cmd_lb() {
        printf '  %ssudo %s lb off%s         remove it\n' "$B" "$PROG" "$X"
        printf '  %ssudo %s lb sync%s        refresh backends from the current pool\n' "$B" "$PROG" "$X"
        printf '  %ssudo %s lb status%s      show state and backends\n' "$B" "$PROG" "$X"
-       printf '  %s%s lb test [N]%s         send N requests through it and count exits\n\n' "$B" "$PROG" "$X"
+       printf '  %s%s lb test [N]%s         N parallel requests: shared identity vs unique username\n\n' "$B" "$PROG" "$X"
        exit 1 ;;
   esac
 }

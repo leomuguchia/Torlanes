@@ -28,6 +28,8 @@ cmd_rotate() {
     i=$(( i + 1 ))
   done
   progress_end "${good}/${#list[@]} instances accepted NEWNYM"
-  [ "${#bad[@]}" -gt 0 ] && warn "failed: ${bad[*]}  (Tor rate-limits NEWNYM to ~1 per 10s)"
+  if [ "${#bad[@]}" -gt 0 ]; then warn "failed: ${bad[*]}  (control port or auth cookie unavailable, still bootstrapping?)"; fi
+  info "Tor delays NEWNYM to ~1 per 10s per instance and may pick the same exit again."
+  info "For a new IP on every request, use the gateway ('$PROG gateway on') or a unique SOCKS username per request."
   return 0
 }
