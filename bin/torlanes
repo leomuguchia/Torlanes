@@ -20,7 +20,7 @@ if [ ! -f "${TORLANES_LIB:-}/ui.sh" ]; then
   exit 1
 fi
 
-for _m in config ui geo instance pool status rotate probe lb gateway update cli; do
+for _m in config ui geo instance pool status rotate probe lb gateway spread update cli; do
   # shellcheck source=/dev/null
   . "$TORLANES_LIB/$_m.sh"
 done

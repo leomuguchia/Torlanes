@@ -95,6 +95,51 @@ GW_PORTS="$tmp/gateway.ports"
 ck "gateway ports: counts ready"   '[ "$(write_gw_ports)" = 2 ]'
 ck "gateway ports: file content"   '[ "$(tr "\n" " " < "$GW_PORTS")" = "9050 9051 " ]'
 
+# Spread mode: fake consensus with one heavy subnet
+cat > "$TOR_DATA/9050/cached-microdesc-consensus" <<'EOT'
+r a AAAA 2026-01-01 00:00:00 8.8.8.8 9001 0
+s Exit Fast Running Valid
+w Bandwidth=900
+r b BBBB 2026-01-01 00:00:00 8.8.8.9 9001 0
+s Exit Fast Running Valid
+w Bandwidth=800
+r c CCCC 2026-01-01 00:00:00 1.0.0.5 9001 0
+s Exit Fast Running Valid
+w Bandwidth=50
+r d DDDD 2026-01-01 00:00:00 3.0.0.5 9001 0
+s Exit Fast Running Valid
+w Bandwidth=40
+r e EEEE 2026-01-01 00:00:00 3.0.0.9 9001 0
+s Fast Guard Running
+w Bandwidth=9999
+EOT
+ck "exit ips: heaviest first"          '[ "$(exit_ips | awk "{print \$1}" | tr "\n" " ")" = "8.8.8.8 8.8.8.9 1.0.0.5 3.0.0.5 " ]'
+save_country "au,de"
+ck "exit ips: honours country filter"  '[ "$(exit_ips | awk "{print \$1}" | tr "\n" " ")" = "1.0.0.5 3.0.0.5 " ]'
+save_country ""
+ck "pack: heavy subnet stays alone"    '[ "$(exit_ips | pack_buckets 2 | head -1)" = "b1 8.8.8.0/24" ]'
+ck "pack: rest share a bucket"         '[ "$(exit_ips | pack_buckets 2 | tail -1)" = "b2 1.0.0.0/24,3.0.0.0/24" ]'
+ck "pack: splits a /24 by address"     '[ "$(exit_ips | pack_buckets 4 | head -2 | tr "\n" ";")" = "8.8.8.0/24 8.8.8.8;8.8.8.0/24 8.8.8.9;" ]'
+ck "pack: capped at distinct addresses" '[ "$(exit_ips | pack_buckets 10 | wc -l)" -eq 4 ]'
+mkdir -p "$INST_BASE/9051" "$INST_BASE/9052" "$INST_BASE/9053"
+ck "buckets: ignored when off"        'write_buckets && [ -z "$(bucket_get 9050)" ]'
+mkdir -p "$STATE_DIR"; printf 'wait=10\nmax_waiting=100\nidle=300\n' > "$(spread_conf)"
+ck "buckets: one per instance"          'write_buckets && [ "$(bucket_count)" -eq 4 ]'
+ck "buckets: split /24 shares group"  '[ "$(group_get 9050)" = "$(group_get 9051)" ]'
+mkdir -p "$INST_BASE/9054"; write_buckets
+ck "buckets: none for surplus port"   '[ -z "$(bucket_get 9054)" ]'
+write_torrc 9050
+ck "torrc: bucket overrides filter"   'grep -qx "ExitNodes 8.8.8.8" "$INST_BASE/9050/torrc"'
+ck "gateway ports: with group"        '[ "$(write_gw_ports)" = 2 ] && grep -qx "9050 8.8.8.0/24" "$GW_PORTS"'
+ck "usable counts"                    '[ "$(usable_counts)" = "spread=1 neighbors=2" ]'
+ck "gateway flags: exclusive"         '[[ "$(gw_extra_args)" == " --exclusive --wait 10 --max-waiting"* ]]'
+rm -f "$(spread_conf)"; bucket_clear
+ck "gateway flags: none when off"     '[ -z "$(gw_extra_args)" ]'
+printf '8.8.8.1\n8.8.8.2\n8.8.8.3\n1.0.0.1\nERR\n' > "$tmp/ips"
+ck "report: distinct /24s"            '[[ "$(subnet_report "$tmp/ips")" == *"2/4"* ]]'
+ck "report: busiest share"            '[[ "$(subnet_report "$tmp/ips")" == *"8.8.8.0/24  75%"* ]]'
+rm -rf "$INST_BASE/9051" "$INST_BASE/9052" "$INST_BASE/9053" "$INST_BASE/9054"
+
 # lb is legacy and cannot share a port with the gateway
 gateway_enabled() { return 0; }
 gw_get() { echo 9000; }

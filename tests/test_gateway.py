@@ -64,6 +64,122 @@ async def client(gw_port, user=None, ping=b"ping"):
     return method, reply, echo
 
 
+async def open_tunnel(port, user=None, password="x"):
+    """Connect through the gateway and keep the tunnel open. Returns (writer, reply, reader)."""
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    if user is None and password == "x":
+        w.write(b"\x05\x01\x00")
+        await r.readexactly(2)
+    else:
+        u, pw = (user or "").encode(), password.encode()
+        w.write(b"\x05\x02\x00\x02")
+        await r.readexactly(2)
+        w.write(b"\x01" + bytes([len(u)]) + u + bytes([len(pw)]) + pw)
+        await r.readexactly(2)
+    w.write(b"\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50")
+    reply = await r.readexactly(10)
+    return w, reply, r
+
+
+async def exclusive_tests():
+    seen = []
+    ports = [19060, 19061, 19062]
+    backs = [await fake_tor(p, seen) for p in ports]
+
+    async def start(**kw):
+        gw = gateway.Gateway(ports, exclusive=True, **kw)
+        srv = await asyncio.start_server(gw.handle, "127.0.0.1", 0)
+        return gw, srv, srv.sockets[0].getsockname()[1]
+
+    async def drain(gw, *writers):
+        for w in writers:
+            w.close()
+        for _ in range(100):
+            if not gw.busy:
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    gw, srv, gp = await start(wait=0.3)
+    held = [(await open_tunnel(gp))[0] for _ in ports]
+    check("exclusive: concurrent tunnels use distinct instances", len({p for p, _ in seen}) == 3)
+    w, reply, _ = await open_tunnel(gp)
+    check("exclusive: full pool refuses after wait", reply[1] == 2)
+    w.close()
+    w, reply, _ = await open_tunnel(gp, password="neighbors")
+    check("neighbors flag never shares an instance", reply[1] == 2 and max(n for _, n in gw.busy.values()) == 1)
+    w.close()
+    pending = asyncio.create_task(open_tunnel(gp))
+    await asyncio.sleep(0.05)
+    check("exclusive: extra request queues", not pending.done() and gw.waiting == 1)
+    seen.clear()
+    freed = sorted(gw.busy)
+    held.pop().close()
+    w, reply, _ = await asyncio.wait_for(pending, 2)
+    check("exclusive: queued request gets the freed instance", reply[1] == 0 and seen[0][0] in freed)
+    check("exclusive: all leases released", await drain(gw, w, *held))
+
+    seen.clear()
+    a = (await open_tunnel(gp, "job"))[0]
+    b = (await open_tunnel(gp, "job"))[0]
+    check("exclusive: one session shares its instance", len({p for p, _ in seen}) == 1 and len(gw.busy) == 1)
+    c = (await open_tunnel(gp))[0]
+    d = (await open_tunnel(gp))[0]
+    check("exclusive: others avoid the session's instance", len({p for p, _ in seen}) == 3)
+    check("exclusive: session leases released", await drain(gw, a, b, c, d))
+    srv.close()
+
+    # 19060 and 19061 share a /24, 19062 has its own: 2 spread, 3 with neighbors
+    shared = {19060: "10.0.0.0/24", 19061: "10.0.0.0/24", 19062: "10.0.1.0/24"}
+    gw, srv, gp = await start(wait=0.1, groups=shared)
+    held = [(await open_tunnel(gp))[0] for _ in range(2)]
+    check("groups: default uses one port per /24", {gw.group(p) for p in gw.busy} == set(shared.values()))
+    w, reply, _ = await open_tunnel(gp)
+    check("groups: default refuses a repeated /24", reply[1] == 2)
+    w.close()
+    held.append((await open_tunnel(gp, password="neighbors"))[0])
+    check("neighbors flag allows a repeated /24 on another instance",
+          len(gw.busy) == 3 and all(n == 1 for _, n in gw.busy.values()))
+    w, reply, _ = await open_tunnel(gp, password="neighbors")
+    check("neighbors flag still capped at the instances", reply[1] == 2)
+    check("groups: released", await drain(gw, w, *held))
+    check("counts message", gw.counts() == "2 spread, 3 with neighbors")
+    check("ports file parsing",
+          gateway.parse_ports_file("9050 b1\n9051\n") == ([9050, 9051], {9050: "b1", 9051: "9051"}))
+    srv.close()
+
+    gw, srv, gp = await start(wait=5, max_waiting=0)
+    held = [(await open_tunnel(gp))[0] for _ in ports]
+    w, reply, _ = await asyncio.wait_for(open_tunnel(gp), 1)
+    check("max waiting: refused at once", reply[1] == 2)
+    await drain(gw, w, *held)
+    srv.close()
+
+    gw, srv, gp = await start(idle_timeout=0.2)
+    w, _, r = await open_tunnel(gp)
+    try:
+        data = await asyncio.wait_for(r.read(1), 2)
+    except ConnectionError:
+        data = b""
+    await asyncio.sleep(0.05)
+    check("idle tunnel is dropped and released", data == b"" and not gw.busy)
+    w.close()
+    srv.close()
+
+    backs[0].close()
+    await backs[0].wait_closed()
+    gw, srv, gp = await start(wait=0.5)
+    results = []
+    for _ in range(6):
+        w, reply, _ = await open_tunnel(gp)
+        results.append(reply[1])
+        await drain(gw, w)
+    check("exclusive: dead instance skipped, no leaked lease", results == [0] * 6 and not gw.busy)
+    srv.close()
+    for s in backs[1:]:
+        s.close()
+
+
 async def main():
     seen = []
     backs = [await fake_tor(p, seen) for p in (19050, 19051, 19052)]
@@ -116,6 +232,8 @@ async def main():
 
     for s in backs[1:] + [srv, srv2]:
         s.close()
+
+    await exclusive_tests()
 
 
 asyncio.run(main())

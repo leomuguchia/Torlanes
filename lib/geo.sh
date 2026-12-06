@@ -29,9 +29,12 @@ parse_country() {
   IFS=,; echo "${out[*]}"
 }
 
-# torrc lines for the saved filter ({us},{de} syntax), nothing when off
+# torrc exit lines for port $1: its spread-mode bucket if it has one, else the country filter
 exit_nodes_torrc() {
-  local c; c=$(get_country)
+  local b c
+  b=$(bucket_get "${1:-}")
+  if [ -n "$b" ]; then printf 'ExitNodes %s\nStrictNodes 1\n' "$b"; return 0; fi
+  c=$(get_country)
   [ -n "$c" ] || return 0
   printf 'ExitNodes %s\nStrictNodes 1\n' "$(sed 's/[a-z][a-z]/{&}/g' <<<"$c")"
 }

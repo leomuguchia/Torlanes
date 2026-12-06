@@ -36,7 +36,7 @@ ControlPort 127.0.0.1:$(ctrl_port "$p")
 CookieAuthentication 1
 CookieAuthFileGroupReadable 1
 NumEntryGuards 3
-$(exit_nodes_torrc)
+$(exit_nodes_torrc "$p")
 EOT
 )
   if [ -f "$f" ] && [ "$(cat "$f")" = "$new" ]; then return 1; fi

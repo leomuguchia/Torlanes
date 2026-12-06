@@ -19,15 +19,17 @@ ensure_python() {
   apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null
 }
 
-# Ready instances, one port per line. Prints how many.
+# Ready instances, one port per line (only bucketed ones in spread mode). Prints how many.
 write_gw_ports() {
   local i p n=0 tmp
   collect_status
   tmp=$(mktemp)
   for i in "${!S_PORTS[@]}"; do
     p=${S_PORTS[$i]}
+    if spread_on && [ -z "$(bucket_get "$p")" ]; then continue; fi
     if [ "${S_STATE[$i]:-}" = active ] && [ "${S_PCT[$i]}" -ge 100 ]; then
-      echo "$p" >> "$tmp"; n=$(( n + 1 ))
+      if spread_on; then echo "$p $(group_get "$p")" >> "$tmp"; else echo "$p" >> "$tmp"; fi
+      n=$(( n + 1 ))
     fi
   done
   mkdir -p "$STATE_DIR"
@@ -46,9 +48,40 @@ gw_install_script() {
 gateway_sync() {
   gateway_enabled || die "gateway is off (run: sudo $PROG gateway on)"
   local n
+  if spread_on; then spread_refresh; fi
   n=$(write_gw_ports)
   if gw_install_script; then systemctl restart torlanes-gateway.service; fi
   ok "Gateway synced: ${n} instance(s) in rotation"
+}
+
+# Extra gateway.py flags for spread mode, nothing when off
+gw_extra_args() {
+  spread_on || return 0
+  printf ' --exclusive --wait %s --max-waiting %s --idle-timeout %s' \
+    "$(spread_get wait)" "$(spread_get max_waiting)" "$(spread_get idle)"
+}
+
+# gw_write_unit <port> <bind>
+gw_write_unit() {
+  local port=$1 bind=$2 extra
+  extra=$(gw_extra_args)
+  cat > "$GW_UNIT" <<EOT
+[Unit]
+Description=torlanes rotating SOCKS gateway
+After=network.target
+
+[Service]
+ExecStart=$(command -v python3) ${GW_SCRIPT} --bind ${bind} --port ${port} --ports-file ${GW_PORTS}${extra}
+User=nobody
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOT
 }
 
 gateway_on() {
@@ -70,23 +103,8 @@ gateway_on() {
   gw_install_script || true
   write_gw_ports >/dev/null
   printf 'port=%s\nbind=%s\n' "$port" "$GW_BIND" > "$GW_CONF"
-  cat > "$GW_UNIT" <<EOT
-[Unit]
-Description=torlanes rotating SOCKS gateway
-After=network.target
-
-[Service]
-ExecStart=$(command -v python3) ${GW_SCRIPT} --bind ${GW_BIND} --port ${port} --ports-file ${GW_PORTS}
-User=nobody
-Restart=on-failure
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-
-[Install]
-WantedBy=multi-user.target
-EOT
+  if spread_on; then spread_refresh; write_gw_ports >/dev/null; fi
+  gw_write_unit "$port" "$GW_BIND"
   systemctl daemon-reload
   systemctl enable torlanes-gateway.service >/dev/null 2>&1
   systemctl restart torlanes-gateway.service
@@ -100,6 +118,7 @@ gateway_off() {
   banner "rotating gateway"
   gateway_enabled || { info "already off"; return 0; }
   systemctl disable --now torlanes-gateway.service >/dev/null 2>&1 || true
+  if spread_on; then spread_clear; fi
   rm -f "$GW_UNIT" "$GW_PORTS" "$GW_SCRIPT" "$GW_CONF"
   systemctl daemon-reload
   ok "Gateway removed (the proxy pool itself is untouched)"
@@ -113,7 +132,8 @@ gateway_status() {
   n=$(grep -c . "$GW_PORTS" 2>/dev/null || true)
   printf '  %-10s %s\n' "State" "$st"
   printf '  %-10s %s:%s\n' "Endpoint" "$(gw_get bind)" "$(gw_get port)"
-  printf '  %-10s %s instance(s) in rotation\n\n' "Pool" "${n:-0}"
+  printf '  %-10s %s instance(s) in rotation\n' "Pool" "${n:-0}"
+  printf '  %-10s %s\n\n' "Spread" "$(if spread_on; then echo "on ($(usable_counts))"; else echo off; fi)"
 }
 
 cmd_gateway() {
@@ -123,12 +143,14 @@ cmd_gateway() {
     sync)   need_root; gateway_sync ;;
     status) gateway_status ;;
     test)   shift; test_gateway "${1:-10}" ;;
+    spread) shift; cmd_spread "$@" ;;
     *) banner "rotating gateway"
        printf '  %ssudo %s gateway on [port]%s   one SOCKS address that rotates IPs (default %s)\n' "$B" "$PROG" "$X" "$GW_PORT"
        printf '  %ssudo %s gateway off%s         remove it\n' "$B" "$PROG" "$X"
        printf '  %ssudo %s gateway sync%s        refresh from the current pool\n' "$B" "$PROG" "$X"
        printf '  %s%s gateway status%s       show state and pool size\n' "$B" "$PROG" "$X"
-       printf '  %s%s gateway test [N]%s     N requests: rotating vs sticky\n\n' "$B" "$PROG" "$X"
+       printf '  %s%s gateway test [N]%s     N requests: rotating vs sticky\n' "$B" "$PROG" "$X"
+       printf '  %ssudo %s gateway spread on|off|status|usable%s   keep concurrent requests apart\n\n' "$B" "$PROG" "$X"
        exit 1 ;;
   esac
 }

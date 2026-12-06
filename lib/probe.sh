@@ -50,6 +50,15 @@ fire_requests() {
   progress_end "${label}: ${n} request(s) done"
 }
 
+# subnet_report <file>: distinct IPv4 /24s and the share of the busiest one
+subnet_report() {
+  awk -F. 'NF == 4 { c[$1 "." $2 "." $3]++; n++ }
+           END { if (!n) exit
+                 for (s in c) { k++; if (c[s] > top) { top = c[s]; name = s } }
+                 printf "  %-16s %d/%d\n", "Distinct /24s", k, n
+                 printf "  %-16s %s.0/24  %d%%\n", "Busiest /24", name, top * 100 / n }' "$1"
+}
+
 # report_ips <total> <file with one IP (or ERR) per line>
 report_ips() {
   local total=$1 f=$2 ok_n distinct c inside
@@ -63,6 +72,7 @@ report_ips() {
     printf '  %-16s %s %s/%s\n' "In ${c^^}" "$(bar "$inside" "$ok_n" 30)" "$inside" "$ok_n"
   fi
   if [ "$ok_n" -gt 0 ]; then
+    subnet_report "$f"
     printf '  %-16s %s\n' "Countries" "$({ grep -v '^ERR$' "$f" || true; } | geo_summary || true)"
   fi
   return 0

@@ -17,7 +17,7 @@ cmd_up() {
   [ "$n" -le $(( CTRL_BASE - START_PORT )) ] \
     || die "N=$n would overlap SOCKS and control ports; raise CTRL_BASE (e.g. CTRL_BASE=9500 sudo -E $PROG up $n)"
   ensure_tor
-  if [ "$set_cc" = 1 ]; then cc=$(parse_country "$arg"); save_country "$cc"; fi
+  if [ "$set_cc" = 1 ]; then cc=$(parse_country "$arg"); save_country "$cc"; bucket_clear; fi
   cc=$(get_country)
   banner "scaling pool to ${n} instances  ·  SOCKS ${START_PORT}-$(( START_PORT + n - 1 ))${cc:+  ·  exits ${cc^^}}"
 
@@ -103,6 +103,7 @@ cmd_country() {
   ensure_tor
   cc=$(parse_country "$arg")
   save_country "$cc"
+  bucket_clear     # old buckets belong to the old filter
   c=${cc^^}
   banner "exit country: ${c:-any}"
   mapfile -t list < <(existing)
@@ -110,6 +111,7 @@ cmd_country() {
   RELOADED=()
   for p in "${list[@]}"; do create_instance "$p"; done
   renew_reloaded
+  if spread_on; then gateway_sync; fi
   ok "applied to ${#list[@]} instance(s), new circuits requested"
   if [ -n "$cc" ]; then report_exits "$cc" "${#list[@]}"; fi
 }

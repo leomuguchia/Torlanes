@@ -14,4 +14,4 @@ INST_BASE=${INST_BASE:-/etc/tor/instances}
 TOR_DATA=${TOR_DATA:-/var/lib/tor-instances}
 STATE_DIR=${STATE_DIR:-/etc/torlanes}   # saved exit-country filter
 GEOIP=${GEOIP:-/usr/share/tor/geoip}    # Tor's own country db
-VERSION=1.1.0
+VERSION=1.1.1

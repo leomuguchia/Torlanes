@@ -94,6 +94,45 @@ Prefer a fixed IP per worker? Proxy `i` listens on `127.0.0.1:9050+i`.
 
 The older `lb` command (a plain HAProxy balancer with no rotation) is **legacy**: it still works but is removed in 2.0. It and the gateway both default to port 9000, so they cannot run at the same time on the same port. Turn one off, or give one another port (`sudo torlanes lb on 9001`).
 
+## Spread mode (no neighbors)
+
+Many exits sit in the same /24, so different IPs can still look like one network. In spread mode, requests running at the same time never share an exit IP or a /24 neighborhood. It is off by default, and applies to the gateway.
+
+```bash
+sudo torlanes gateway on
+sudo torlanes gateway spread on
+torlanes gateway spread usable      # spread=5 neighbors=10
+sudo torlanes gateway spread off    # back to normal rotation
+```
+
+| Request | Shares a /24 with another live request | Shares an exit IP with another live request |
+|---|---|---|
+| Default | Never | Never |
+| SOCKS password `neighbors` | Only when no free /24 is left | Never |
+
+```bash
+curl -x socks5h://127.0.0.1:9000 https://api.ipify.org                   # spread
+curl -x socks5h://:neighbors@127.0.0.1:9000 https://api.ipify.org        # neighbors OK
+curl -x socks5h://job-42:neighbors@127.0.0.1:9000 https://api.ipify.org  # sticky, neighbors OK
+```
+
+Some libraries reject an empty username. Use a sticky username with them.
+
+`usable` shows how many requests can run at once: `spread` by default, `neighbors` when neighbors are allowed. Beyond that, requests wait `GW_WAIT` seconds (10), at most `GW_MAX_WAITING` (100) at once, then get SOCKS reply `2` (not allowed). SOCKS cannot carry a message, so workers read the numbers from `usable`. Tunnels silent for `GW_IDLE` seconds (300) are dropped.
+
+Turn it off when you need speed or more requests at once than `usable` allows.
+
+**For the best results, don't filter by country.** No filter offers every exit, so it can never give fewer /24s than a filter. A list of countries beats one country, and a large one such as the US or Germany usually beats a small one. More relays does not always mean more /24s or more speed, so compare with `usable`.
+
+Limits:
+
+- "Never" covers requests running at the same time. Later requests can get an earlier IP again.
+- A sticky username shares its IP across its own connections, and waits if its instance or /24 is taken.
+- Addresses come from the consensus. A relay can exit from another address, and IPv6 is not covered. Check with `sudo torlanes gateway test 20`.
+- Per-worker ports are restricted to their instance's exits too.
+- Smaller exits get more traffic, so speed drops. Fixed exit sets weaken anonymity, and some destination ports may fail.
+- Exits are reassigned on `up`, `country` and `gateway sync`. Tunnels open at that moment keep their old exit, so a repeat is possible until they close.
+
 ## Exit country
 
 ```bash
@@ -116,6 +155,7 @@ Codes are two-letter ISO (`gb`, not `uk`). The filter sets `ExitNodes` and `Stri
 | `down` | Stop and remove every instance. |
 | `country [CC\|off]` | Show, change or clear the exit country on the running pool. |
 | `gateway on\|off\|sync\|status\|test` | The rotating endpoint (default `127.0.0.1:9000`). |
+| `gateway spread on\|off\|status\|usable` | Spread mode: no shared IP or /24 between live requests. |
 | `status [-v\|-w\|-s]` | Health heatmap. `-v` table, `-w` live, `-s` one line. |
 | `rotate [port\|all]` | Ask for fresh circuits (NEWNYM). |
 | `test` | Probe each proxy: distinct exit IPs, how many are in your country filter. |
@@ -210,6 +250,7 @@ torlanes/
 │   ├── lb.sh          optional HAProxy load-balanced endpoint
 │   ├── gateway.sh     rotating gateway: systemd service, sync, status
 │   ├── gateway.py     the gateway itself (standard-library Python)
+│   ├── spread.sh      spread mode: separate exits per instance
 │   ├── update.sh      update / --check
 │   └── cli.sh         help text and command dispatch
 ├── tests/             smoke.sh (shell) and test_gateway.py (gateway)

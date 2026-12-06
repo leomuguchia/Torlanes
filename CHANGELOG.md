@@ -6,6 +6,12 @@ MINOR for new features, PATCH for fixes.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-06
+
+### Added
+- Spread mode (`gateway spread on|off|status|usable`): requests running at the same time never share an exit IP or /24. SOCKS password `neighbors` allows a shared /24, never a shared IP. Off by default.
+- `test` and `gateway test` report distinct /24s and the busiest one.
+
 ### Deprecated
 - `lb` is now legacy and will be removed in 2.0. It still works, but prints a notice. Use `gateway`, which rotates per connection.
 
