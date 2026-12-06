@@ -18,6 +18,7 @@ usage() {
   ${B}sudo $PROG gateway spread on|off|status|usable${X}  no shared IP or /24 between live requests
   ${B}sudo $PROG lb on|off|sync|status|test${X}  legacy: plain HAProxy balancer, no rotation (removed in 2.0)
   ${B}$PROG update [--check] [-y]${X}   check for and install a newer release
+  ${B}$PROG doctor [--live]${X}         check this machine, the pool and the gateway (read-only)
 
   ${D}Worker i uses SOCKS port ${START_PORT}+i. Through the gateway: no username rotates, a username sticks.
   Env: GW_WAIT GW_MAX_WAITING GW_IDLE START_PORT CTRL_BASE BATCH BATCH_SLEEP BOOT_TIMEOUT TEST_PAR ROTATE_WAIT LB_PORT LB_ALGO NO_COLOR${X}
@@ -37,6 +38,7 @@ main() {
     gateway)           shift; cmd_gateway "$@" ;;
     lb)                shift; cmd_lb "$@" ;;
     update)            shift; cmd_update "$@" ;;
+    doctor)            shift; cmd_doctor "$@" ;;
     -V|--version|version) echo "torlanes ${VERSION}" ;;
     -h|--help|help)    usage ;;
     *)                 usage; exit 1 ;;

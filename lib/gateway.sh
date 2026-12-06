@@ -11,6 +11,16 @@ GW_CONF="${STATE_DIR}/gateway.conf"
 GW_UNIT=/etc/systemd/system/torlanes-gateway.service
 
 gateway_enabled() { [ -f "$GW_UNIT" ]; }
+
+# gw_wait_port <port> [tries]: true once something listens (default 20 x 0.25s)
+gw_wait_port() {
+  local port=$1 tries=${2:-20} i
+  for (( i = 0; i < tries; i++ )); do
+    if [ -n "$(ss -H -tln "sport = :${port}" 2>/dev/null)" ]; then return 0; fi
+    sleep 0.25
+  done
+  return 1
+}
 gw_get() { sed -n "s/^$1=//p" "$GW_CONF" 2>/dev/null | head -1 || true; }
 
 ensure_python() {
@@ -108,6 +118,10 @@ gateway_on() {
   systemctl daemon-reload
   systemctl enable torlanes-gateway.service >/dev/null 2>&1
   systemctl restart torlanes-gateway.service
+  if ! gw_wait_port "$port"; then
+    warn "gateway may still be starting: check '$PROG gateway status' or 'journalctl -u torlanes-gateway'"
+    return 0
+  fi
   ok "Gateway live on ${GW_BIND}:${port}"
   printf '\n  %sNo username: a fresh circuit on every connection%s\n      %ssocks5h://%s:%s%s\n' "$B" "$X" "$C" "$GW_BIND" "$port" "$X"
   printf '\n  %sWith a username: a sticky session (same username, same IP)%s\n      %ssocks5h://my-session:x@%s:%s%s\n\n' "$B" "$X" "$C" "$GW_BIND" "$port" "$X"

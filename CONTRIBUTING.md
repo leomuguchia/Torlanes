@@ -34,7 +34,7 @@ make check     # bash -n, shellcheck, python compile, tests/smoke.sh, tests/test
 - Per-request country through the username (for example `country-de-session-abc`), by running one sub-pool per country
 - Support for more distros than Debian and Ubuntu
 - Export pool stats for Prometheus
-- A `torlanes doctor` command that diagnoses a broken pool
+- More `doctor` checks (firewall rules, clock skew, IPv6)
 - Better exit counts (include more consensus flags)
 
 Open an issue first for anything big, so we can agree on the shape before you spend time on it.

@@ -59,12 +59,15 @@ Be clear-eyed about this, because it decides whether torlanes fits your job.
 git clone https://github.com/leomuguchia/Torlanes.git
 cd Torlanes && sudo ./install.sh
 
+torlanes doctor               # optional: check this machine first (read-only, no root)
 sudo torlanes up 20 -c us     # 20 isolated Tor instances, exits in the US only
 sudo torlanes gateway on      # one rotating endpoint on 127.0.0.1:9000
 sudo torlanes gateway test    # no username rotates, one username sticks
 ```
 
 Requirements: Debian or Ubuntu with systemd, and root for `up`, `down`, `gateway` and `rotate`. torlanes installs `tor`, `curl` and `python3` if they are missing.
+
+Calling it from code? See [docs/USAGE.md](docs/USAGE.md) for the rotation model, retries, concurrency and Python and Node examples.
 
 ## Rotation
 
@@ -88,7 +91,31 @@ sticky   = f"socks5h://{uuid.uuid4().hex}:x@127.0.0.1:9000"   # one session per 
 requests.get("https://api.ipify.org", proxies={"http": rotating, "https": rotating})
 ```
 
-How it works: Tor builds a separate circuit for every distinct SOCKS username (`IsolateSOCKSAuth`). The gateway adds a random username when you send none, and passes yours through when you do. It does not track which IP it gave you, so, like paid gateways, a new IP is very likely but not guaranteed. Two requests can land on the same exit, more often with a small country filter. A new circuit also costs a second or two on first use.
+How it works: Tor builds a separate circuit for every distinct SOCKS username (`IsolateSOCKSAuth`). The gateway adds a random username when you send none, and passes yours through when you do. It does not track which IP it gave you, so, like paid gateways, a new IP is very likely but not guaranteed. Two requests can land on the same exit, more often with a small country filter. A new circuit also costs a few seconds on first use.
+
+Keep-alive defeats rotation: a client that reuses one connection (`requests.Session`, `httpx.Client`) keeps one circuit and one IP. Use a new connection per request when you want rotation.
+
+### Retrying a failed request
+
+A sticky username maps to the same circuit, so retrying with the same name can hit the same bad circuit. Retry with a fresh identity:
+
+```python
+import uuid, requests
+
+def get(url, job, tries=3):
+    last = None
+    for attempt in range(tries):
+        name = job if attempt == 0 else f"{job}-{uuid.uuid4().hex[:6]}"   # fresh name on retries
+        p = f"socks5h://{name}:x@127.0.0.1:9000"
+        try:
+            r = requests.get(url, proxies={"http": p, "https": p}, timeout=30)
+            if r.status_code < 500 and r.status_code not in (403, 429):
+                return r
+            last = r.status_code
+        except requests.RequestException as e:
+            last = e
+    raise RuntimeError(f"gave up: {last}")
+```
 
 Prefer a fixed IP per worker? Proxy `i` listens on `127.0.0.1:9050+i`.
 
@@ -156,9 +183,10 @@ Codes are two-letter ISO (`gb`, not `uk`). The filter sets `ExitNodes` and `Stri
 | `country [CC\|off]` | Show, change or clear the exit country on the running pool. |
 | `gateway on\|off\|sync\|status\|test` | The rotating endpoint (default `127.0.0.1:9000`). |
 | `gateway spread on\|off\|status\|usable` | Spread mode: no shared IP or /24 between live requests. |
+| `doctor [--live]` | Read-only check of this machine, the pool and the gateway. `--live` sends real requests. |
 | `status [-v\|-w\|-s]` | Health heatmap. `-v` table, `-w` live, `-s` one line. |
 | `rotate [port\|all]` | Ask for fresh circuits (NEWNYM). |
-| `test` | Probe each proxy: distinct exit IPs, how many are in your country filter. |
+| `test` | Probe each proxy: distinct exit IPs and /24 networks, how many are in your country filter. |
 | `test rotate [port\|all]` | Exit IP before and after NEWNYM. |
 | `test unique [N] [port]` | N parallel requests: shared identity vs a unique username each. |
 | `lb on\|off\|sync\|status\|test` | **Legacy** (removed in 2.0). Plain HAProxy load balancer, no rotation. Use `gateway`. |
@@ -218,12 +246,30 @@ Set as environment variables (use `sudo -E` to keep them):
 
 Past 100 proxies, raise `CTRL_BASE` so control ports don't overlap SOCKS ports, e.g. `CTRL_BASE=9500 sudo -E torlanes up 150`.
 
-## Limits
+## Doctor
 
-- RAM is the real limit: budget roughly 50 to 100 MB per instance (about 60 to 80 on an 8 GB machine).
-- Tor delays circuit rotation (NEWNYM) to about once per 10 seconds per instance. Per-request rotation through the gateway does not use NEWNYM, so it is not limited.
-- Exits are public Tor relays, so some sites block them. Throughput is low next to a normal proxy.
-- The exit relay can read unencrypted traffic. Use HTTPS.
+`torlanes doctor` is one read-only command for "is this set up right?". It changes nothing, needs no root, and always finishes with a summary. Warnings never make it fail.
+
+- **This machine:** Debian or Ubuntu, systemd, `tor`, `curl` and `python3` (with versions), the geoip database, the default `tor` service that would fight for port 9050, free ports, and how much RAM is left (about 75 MB per instance).
+- **Pool:** how many instances run and are ready, and whether your country filter has enough exits. Use `sudo` to see bootstrap progress and the exit count.
+- **Gateway:** whether the service is up, listening, and in step with the pool.
+- **`--live`:** sends a real request through one instance and through the gateway.
+
+Run it before your first `up`, and any time something looks off. For the live per-instance heatmap use `status`, and for measuring IPs use `test`.
+
+## Known limitations
+
+- **Exit IPs are public.** Tor exits are on a published list, so strict sites often block or challenge them. See "What kind of IPs do you get?".
+- **A new circuit is slow.** The first request on a fresh circuit takes a few seconds (roughly 2 to 4). Reusing a sticky name is much faster.
+- **Some requests fail.** In benchmarks, roughly 1 in 10 requests failed under normal Tor conditions. Circuits and volunteer exits are less steady than a paid network, so plan for retries and use a fresh username on each retry (see above).
+- **Small country filters can run dry.** `StrictNodes` means a country with few or no exits gives repeated IPs or failed circuits instead of falling back. `doctor` and `country` show the exit count.
+- **Sticky sessions are not permanent.** Tor retires circuits after about 10 minutes of use, and the instance a name maps to can change when the pool changes size (`up`, `down`, an instance dying or recovering, `gateway sync`).
+- **Not guaranteed unique.** Rotation is random selection, so two requests can share an exit, especially with a small pool or filter.
+- **/24 diversity is counted, not enforced** (except in spread mode). `test` reports distinct /24 networks. Grouping by ASN would need an ASN database, which torlanes does not ship (Tor's geoip is country-level only). A MaxMind ASN dependency would be a welcome contribution.
+- **RAM is the real limit:** roughly 50 to 100 MB per instance.
+- **NEWNYM is rate limited** by Tor to about once per 10 seconds per instance. Gateway rotation does not use NEWNYM, so it is not affected.
+- **The exit relay can read unencrypted traffic.** Use HTTPS.
+- **IPv4 only** for geoip and /24 reporting.
 
 ## Already running Tor?
 
@@ -252,7 +298,9 @@ torlanes/
 │   ├── gateway.py     the gateway itself (standard-library Python)
 │   ├── spread.sh      spread mode: separate exits per instance
 │   ├── update.sh      update / --check
+│   ├── doctor.sh      read-only checks for the machine, pool and gateway
 │   └── cli.sh         help text and command dispatch
+├── docs/USAGE.md      using the gateway from code
 ├── tests/             smoke.sh (shell) and test_gateway.py (gateway)
 ├── install.sh         install / uninstall (also behind `make install`)
 ├── Makefile           check, lint, test, install

@@ -6,6 +6,15 @@ MINOR for new features, PATCH for fixes.
 
 ## [Unreleased]
 
+### Added
+- `doctor [--live]`: one read-only command that checks the machine (OS, systemd, tor, curl, python3, geoip, competing default tor service, free ports, RAM), the pool, and the gateway. Warnings never make it fail. `--live` sends real requests.
+- `docs/USAGE.md`: the rotation model, keep-alive gotcha, retry guidance, concurrency sizing, and Python (requests, httpx), Node and curl examples. Code samples in the docs are syntax-checked by the tests.
+- README: retry-with-a-fresh-identity example and a Known limitations section.
+
+### Changed
+- `gateway on` waits for the port to listen before saying it is live, and warns if it does not come up in a few seconds.
+- `test` now shows distinct /24s as a bar against distinct IPs (the busiest /24 line stays).
+
 ## [1.1.1] - 2026-12-06
 
 ### Added

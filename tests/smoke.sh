@@ -175,6 +175,45 @@ ck "unique: reports both modes"    'grep -q "Unique SOCKS username" <<<"$res"'
 ck "unique: shared gives 1 IP"     '[ "$(awk "/Same identity/{f=1} f&&/Distinct IPs/{print \$NF; exit}" <<<"$res")" = "1/8" ]'
 unset -f curl existing lb_enabled
 
+# Gateway port wait
+ck "gw_wait_port: true when listening"   '( ss() { echo LISTEN; }; gw_wait_port 9000 3 )'
+ck "gw_wait_port: false on timeout"      '( ss() { :; }; sleep() { :; }; ! gw_wait_port 9000 3 )'
+
+# Doctor: read-only, always exits 0, warns on trouble
+printf 'MemAvailable: 1048576 kB\n' > "$tmp/meminfo"
+printf 'ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04"\n' > "$tmp/osr"
+dout=$( existing() { :; }; ss() { :; }; OS_RELEASE="$tmp/osr"; MEMINFO="$tmp/meminfo"; cmd_doctor 2>&1 ); drc=$?
+ck "doctor: exits 0"                     '[ "$drc" -eq 0 ]'
+ck "doctor: host section"                'grep -q "This machine" <<<"$dout"'
+ck "doctor: reads the OS"                'grep -q "Ubuntu 24.04" <<<"$dout"'
+ck "doctor: RAM estimate"                'grep -q "room for about 13" <<<"$dout"'
+ck "doctor: no pool is not a failure"    'grep -q "no pool yet" <<<"$dout"'
+dout2=$( existing() { :; }; ss() { echo LISTEN; }; cmd_doctor 2>&1 ); drc2=$?
+ck "doctor: warns on a busy port"        '[ "$drc2" -eq 0 ] && grep -q "already used by something else" <<<"$dout2"'
+ck "doctor: counts warnings"             'grep -q "warning(s) above" <<<"$dout2"'
+ck "port_owned: own instance"            '( existing() { echo 9050; }; port_owned 9050 && port_owned 9150 && ! port_owned 9999 )'
+dout3=$( existing() { :; }; ss() { :; }; cmd_doctor --bogus 2>&1 ); drc3=$?
+ck "doctor: bad flag is a usage error"   '[ "$drc3" -ne 0 ]'
+
+# Code samples in the docs must at least parse
+docs_blocks() {   # docs_blocks <lang> <ext>: write each fenced block of that language to $tmp/docs
+  mkdir -p "$tmp/docs"
+  for f in "$ROOT/README.md" "$ROOT/docs/USAGE.md"; do
+    awk -v lang="$1" -v ext="$2" -v dir="$tmp/docs" -v base="$(basename "$f" .md)" '
+      $0 == "```" lang { n++; out = sprintf("%s/%s-%s-%d.%s", dir, base, lang, n, ext); on = 1; next }
+      /^```/ { on = 0 }
+      on { print > out }' "$f"
+  done
+}
+docs_blocks python py
+pyok=1; for f in "$tmp"/docs/*.py; do [ -e "$f" ] || continue; python3 -m py_compile "$f" 2>/dev/null || { pyok=0; echo "    bad python: $f"; }; done
+ck "docs: python samples parse"          '[ "$pyok" = 1 ]'
+if command -v node >/dev/null 2>&1; then
+  docs_blocks js mjs
+  jsok=1; for f in "$tmp"/docs/*.mjs; do [ -e "$f" ] || continue; node --check "$f" 2>/dev/null || { jsok=0; echo "    bad js: $f"; }; done
+  ck "docs: js samples parse"            '[ "$jsok" = 1 ]'
+fi
+
 rm -rf "$tmp"
 printf '\n  %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

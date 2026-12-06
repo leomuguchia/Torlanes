@@ -50,13 +50,15 @@ fire_requests() {
   progress_end "${label}: ${n} request(s) done"
 }
 
-# subnet_report <file>: distinct IPv4 /24s and the share of the busiest one
+# subnet_report <file>: distinct /24s as a share of distinct IPs, and the busiest /24.
+# Counting only. IPv4 lines count, ERR and IPv6 are skipped. ASN grouping would need an ASN db.
 subnet_report() {
-  awk -F. 'NF == 4 { c[$1 "." $2 "." $3]++; n++ }
-           END { if (!n) exit
-                 for (s in c) { k++; if (c[s] > top) { top = c[s]; name = s } }
-                 printf "  %-16s %d/%d\n", "Distinct /24s", k, n
-                 printf "  %-16s %s.0/24  %d%%\n", "Busiest /24", name, top * 100 / n }' "$1"
+  local k d name top n
+  read -r k d name top n < <(awk -F. 'NF == 4 { n++; if (!($0 in u)) { u[$0] = 1; d++ } c[$1 "." $2 "." $3]++ }
+    END { for (s in c) { k++; if (c[s] > top) { top = c[s]; name = s } } print k + 0, d + 0, name, top + 0, n + 0 }' "$1")
+  [ "${n:-0}" -gt 0 ] || return 0
+  printf '  %-16s %s %s/%s\n' "Distinct /24s" "$(bar "$k" "$d" 30)" "$k" "$d"
+  printf '  %-16s %s.0/24  %d%%\n' "Busiest /24" "$name" $(( top * 100 / n ))
 }
 
 # report_ips <total> <file with one IP (or ERR) per line>
